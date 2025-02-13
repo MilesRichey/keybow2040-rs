@@ -9,12 +9,7 @@ use defmt::*;
 use defmt_rtt as _;
 use embedded_hal::digital::InputPin;
 use is31fl3731::devices::Keybow2040;
-use rp2040_hal::{
-    self as hal, Clock,
-    fugit::RateExtU32,
-    gpio::{FunctionI2C, Pin},
-    pac,
-};
+use rp2040_hal::{self as hal, Clock, fugit::RateExtU32, pac};
 
 // Constants
 const EXTERNAL_CRYSTAL_FREQ: u32 = 12_000_000_u32;
@@ -88,40 +83,24 @@ fn main() -> ! {
     // Initialize the LED driver with setup() method
     led_driver.setup(&mut delay).unwrap();
 
-    // GPIO21: SW0
-    // GPIO20: SW1
-    // GPIO19: SW2
-    // GPIO18: SW3
-    // GPIO17: SW4
-    // GPIO16: SW5
-    // GPIO15: SW6
-    // GPIO14: SW7
-    // GPIO13: SW8
-    // GPIO12: SW9
-    // GPIO11: SW10
-    // GPIO10: SW11
-    // GPIO9: SW12
-    // GPIO8: SW13
-    // GPIO7: SW14
-    // GPIO6: SW15
     // Set up keypad based on keybow2040.py from pmk-circuitpython
     let _all_pins: [&mut dyn InputPin<Error = Infallible>; NUM_KEYS] = [
-        &mut pins.gpio21.into_pull_down_input(),
-        &mut pins.gpio20.into_pull_down_input(),
-        &mut pins.gpio19.into_pull_down_input(),
-        &mut pins.gpio18.into_pull_down_input(),
-        &mut pins.gpio17.into_pull_down_input(),
-        &mut pins.gpio16.into_pull_down_input(),
-        &mut pins.gpio15.into_pull_down_input(),
-        &mut pins.gpio14.into_pull_down_input(),
-        &mut pins.gpio13.into_pull_down_input(),
-        &mut pins.gpio12.into_pull_down_input(),
-        &mut pins.gpio11.into_pull_down_input(),
-        &mut pins.gpio10.into_pull_down_input(),
-        &mut pins.gpio9.into_pull_down_input(),
-        &mut pins.gpio8.into_pull_down_input(),
-        &mut pins.gpio7.into_pull_down_input(),
-        &mut pins.gpio6.into_pull_down_input(),
+        &mut pins.gpio21.into_pull_up_input(), // SW0
+        &mut pins.gpio20.into_pull_up_input(), // SW1
+        &mut pins.gpio19.into_pull_up_input(), // SW2
+        &mut pins.gpio18.into_pull_up_input(), // SW3
+        &mut pins.gpio17.into_pull_up_input(), // SW4
+        &mut pins.gpio16.into_pull_up_input(), // SW5
+        &mut pins.gpio15.into_pull_up_input(), // SW6
+        &mut pins.gpio14.into_pull_up_input(), // SW7
+        &mut pins.gpio13.into_pull_up_input(), // SW8
+        &mut pins.gpio12.into_pull_up_input(), // SW9
+        &mut pins.gpio11.into_pull_up_input(), // SW10
+        &mut pins.gpio10.into_pull_up_input(), // SW11
+        &mut pins.gpio9.into_pull_up_input(),  // SW12
+        &mut pins.gpio8.into_pull_up_input(),  // SW13
+        &mut pins.gpio7.into_pull_up_input(),  // SW14
+        &mut pins.gpio6.into_pull_up_input(),  // SW15
     ];
 
     info!("Starting LED test...");
@@ -133,12 +112,12 @@ fn main() -> ! {
             led_driver.pixel(led_num, 1, 0x00).unwrap(); // No Green
             led_driver.pixel(led_num, 2, 0x00).unwrap(); // No Blue
             cortex_m::asm::delay(10_000_000);
-            
+
             led_driver.pixel(led_num, 0, 0x00).unwrap(); // No Red
             led_driver.pixel(led_num, 1, 0xFF).unwrap(); // Green
             led_driver.pixel(led_num, 2, 0x00).unwrap(); // No Blue
             cortex_m::asm::delay(10_000_000);
-            
+
             led_driver.pixel(led_num, 0, 0x00).unwrap(); // No Red
             led_driver.pixel(led_num, 1, 0x00).unwrap(); // No Green
             led_driver.pixel(led_num, 2, 0xFF).unwrap(); // Blue
