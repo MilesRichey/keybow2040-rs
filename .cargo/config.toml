@@ -1,3 +1,6 @@
+[env]
+DEFMT_LOG = "debug"
+
 [build]
 target = "thumbv6m-none-eabi"
 
