@@ -2,6 +2,9 @@
 name = "keybow2040-rs"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://git.raring.co/raringm/keybow2040-rs"
+readme = "README.md"
 
 [dependencies]
 cortex-m = "0.7.7"
