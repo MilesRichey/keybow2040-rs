@@ -1,0 +1,22 @@
+[package]
+name = "keybow2040-rs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cortex-m = "0.7.7"
+cortex-m-rt = "0.7.5"
+critical-section = "1.2.0"
+defmt = "0.3.10"
+defmt-rtt = "0.4.1"
+embedded-hal = "1.0.0"
+fugit = "0.3.7"
+is31fl3731 = { version = "1.0.1", features = ["keybow_2040"] }
+panic-probe = { version = "0.3.2", features = ["print-defmt"] }
+panic-reset = "0.1.1"
+rp2040-boot2 = "0.3.0"
+rp2040-hal = { version = "0.11.0", features = ["rt", "critical-section-impl", "defmt"] }
+
+
+[package.metadata.defmt]
+level = "trace"
