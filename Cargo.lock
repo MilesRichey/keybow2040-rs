@@ -137,6 +137,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "defmt-serial"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f58b953e44512ad9e2a5cbd0924d975619e84d017e7f77eb0c94955f73d19813"
+dependencies = [
+ "critical-section",
+ "defmt",
+ "embedded-io",
+]
+
+[[package]]
 name = "either"
 version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -292,6 +303,7 @@ dependencies = [
  "critical-section",
  "defmt",
  "defmt-rtt",
+ "defmt-serial",
  "embedded-hal 1.0.0",
  "fugit",
  "is31fl3731",
