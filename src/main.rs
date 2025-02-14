@@ -58,6 +58,7 @@ fn main() -> ! {
         sio.gpio_bank0,
         &mut pac.RESETS,
     );
+    //12MHz
 
     let mut delay = cortex_m::delay::Delay::new(core.SYST, clocks.system_clock.freq().to_Hz());
 
@@ -128,6 +129,7 @@ fn main() -> ! {
     loop {
         for (i, switch) in switches.iter_mut().enumerate() {
             if switch.is_low().unwrap() {
+                info!("test");
                 uart.write_full_blocking(b"Switch pressed (ind: ");
                 let num_str = [(i / 10) as u8 + b'0', (i % 10) as u8 + b'0'];
                 uart.write_full_blocking(&num_str);
@@ -160,7 +162,7 @@ fn main() -> ! {
                 uart.write_full_blocking(b"\r\n");
 
                 // Delay 1 second just for testing atm
-                delay.delay_ms(1000_u32);
+                delay.delay_ms(100_u32);
 
                 // Turn off
                 led_driver.pixel(led_index, 0, 0x00).unwrap();
