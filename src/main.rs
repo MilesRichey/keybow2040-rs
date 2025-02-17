@@ -13,16 +13,18 @@ use rp2040_hal::{
     self as hal, Clock,
     fugit::RateExtU32,
     multicore::{Multicore, Stack},
-    pac,
+    pac::{self},
     uart::{DataBits, StopBits, UartConfig},
 };
-
 // Constants
 const EXTERNAL_CRYSTAL_FREQ: u32 = 12_000_000_u32;
 const NUM_KEYS: usize = 16;
 static CORE1_STACK: Stack<4096> = Stack::new();
 const CORE1_TASK_COMPLETE: u32 = 0xEE;
 const DEBOUNCE_COUNT: u8 = 5;
+const CENTER_KEYS: [usize; 4] = [5, 6, 9, 10]; // SW5, SW6, SW9, SW10 (ki)
+const OUTER_KEYS: [usize; 4] = [0, 3, 12, 15]; // SW0, SW3, SW12, SW15 (ki)
+const HOLD_DURATION_MS: u64 = 1000;
 
 //
 #[defmt::panic_handler]
@@ -53,6 +55,7 @@ fn main() -> ! {
     )
     .ok()
     .unwrap();
+    let sys_freq = clocks.system_clock.freq().to_Hz();
 
     let mut sio = hal::Sio::new(pac.SIO);
     let pins = hal::gpio::Pins::new(
@@ -63,7 +66,7 @@ fn main() -> ! {
     );
     //12MHz
 
-    let mut delay = cortex_m::delay::Delay::new(core.SYST, clocks.system_clock.freq().to_Hz());
+    let mut delay = cortex_m::delay::Delay::new(core.SYST, sys_freq);
 
     // Setup UART for debug
     let uart_pins = (
@@ -80,8 +83,6 @@ fn main() -> ! {
 
     // Add a startup message with newline
     uart.write_full_blocking(b"Keybow2040 starting up...\r\n");
-
-    let mut mc = Multicore::new(&mut pac.PSM, &mut pac.PPB, &mut sio.fifo);
 
     // Setup I2C for LED before spawning core1
     let sda_pin = pins
@@ -123,13 +124,14 @@ fn main() -> ! {
     led_driver.setup(&mut delay).unwrap();
 
     // Create a message channel for LED commands
+    let mut mc = Multicore::new(&mut pac.PSM, &mut pac.PPB, &mut sio.fifo);
     let cores = mc.cores();
     let core1 = &mut cores[1];
 
     // Spawn core1 with the LED driver
     core1
         .spawn(CORE1_STACK.take().unwrap(), move || {
-            process_leds(clocks.system_clock.freq().to_Hz(), led_driver)
+            process_leds(sys_freq, led_driver)
         })
         .unwrap();
 
@@ -156,8 +158,21 @@ fn main() -> ! {
 
     let mut key_states: [KeyState; NUM_KEYS] = core::array::from_fn(|_| KeyState {
         pressed: false,
-        debounce_counter: 0
+        debounce_counter: 0,
     });
+
+    let mut center_state = GroupState {
+        active: false,
+        triggered: false,
+        start_time: 0,
+    };
+    let mut outer_state = GroupState {
+        active: false,
+        triggered: false,
+        start_time: 0,
+    };
+
+    let timer = hal::Timer::new(pac.TIMER, &mut pac.RESETS, &clocks);
 
     uart.write_raw(b"Starting main loop\n").unwrap();
     info!("Starting core 0");
@@ -166,34 +181,14 @@ fn main() -> ! {
         for (i, switch) in switches.iter_mut().enumerate() {
             let current_state = switch.is_low().unwrap();
             let state = &mut key_states[i];
-            
+
             // Debounce logic
             if current_state != state.pressed {
                 state.debounce_counter += 1;
                 if state.debounce_counter >= DEBOUNCE_COUNT {
                     state.pressed = current_state;
                     state.debounce_counter = 0;
-                    
-                    let led_index = match i {
-                        0 => 12,
-                        1 => 8,
-                        2 => 4,
-                        3 => 0,
-                        4 => 13,
-                        5 => 9,
-                        6 => 5,
-                        7 => 1,
-                        8 => 14,
-                        9 => 10,
-                        10 => 6,
-                        11 => 2,
-                        12 => 15,
-                        13 => 11,
-                        14 => 7,
-                        15 => 3,
-                        _ => i as u8, // This shouldn't happen with NUM_KEYS = 16
-                    } as u8;
-                    
+                    let led_index = get_led_index(i);
                     if state.pressed {
                         info!("Key pressed (ki:{}, li:{})", i, led_index);
                         let led_cmd = LedCommand::SetColor(led_index, 0x00, 0xFF, 0xFF);
@@ -203,7 +198,7 @@ fn main() -> ! {
                         let led_cmd = LedCommand::SetColor(led_index, 0x00, 0x00, 0x00);
                         sio.fifo.write_blocking(led_cmd.into_u32());
                     }
-                    
+
                     // Wait for confirmation
                     while sio.fifo.read().is_none() {}
                 }
@@ -212,32 +207,104 @@ fn main() -> ! {
             }
         }
         delay.delay_ms(1);
-    }
-}
 
-#[derive(Clone, Copy)]
-enum LedCommand {
-    SetColor(u8, u8, u8, u8), // (led_index, r, g, b)
-}
+        let center_active = check_key_group(&key_states, &CENTER_KEYS);
+        let outer_active = check_key_group(&key_states, &OUTER_KEYS);
 
-impl LedCommand {
-    fn into_u32(self) -> u32 {
-        match self {
-            LedCommand::SetColor(idx, r, g, b) => {
-                ((idx as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+        let now = timer.get_counter().duration_since_epoch().to_millis();
+
+        if center_active {
+            if !center_state.active {
+                // New activation - reset timer
+                center_state.active = true;
+                center_state.triggered = false;
+                center_state.start_time = now;
+                info!("Center group activated");
             }
+
+            // Check hold duration if not yet triggered
+            if !center_state.triggered {
+                let elapsed = now - center_state.start_time;
+
+                // Update visual feedback
+                let progress = (elapsed as f32 / HOLD_DURATION_MS as f32).min(1.0);
+                let brightness = (255.0 * progress) as u8;
+                [12, 8, 4, 0, 1, 2, 3, 7, 11, 15, 14, 13, 12]
+                    .iter()
+                    .for_each(|li| {
+                        // Outer leds
+                        sio.fifo.write_blocking(
+                            LedCommand::SetColor(*li, brightness, 0, brightness).into_u32(),
+                        );
+                    });
+
+                // Trigger after duration
+                if elapsed >= HOLD_DURATION_MS {
+                    center_state.triggered = true;
+                    info!("Center group held for 1s!");
+                    // Add your long-press action here
+                }
+            }
+        } else if center_state.active {
+            // Released before completing hold
+            center_state.active = false;
+            center_state.triggered = false;
+            [12, 8, 4, 0, 1, 2, 3, 7, 11, 15, 14, 13, 12]
+                .iter()
+                .for_each(|li| {
+                    // Outer leds
+                    sio.fifo
+                        .write_blocking(LedCommand::SetColor(*li, 0, 0, 0).into_u32());
+                });
+            info!("Center group released early");
+        }
+
+        if outer_active {
+            if !outer_state.active {
+                // New activation - reset timer
+                outer_state.active = true;
+                outer_state.triggered = false;
+                outer_state.start_time = now;
+                info!("Outer group activated");
+            }
+
+            // Check hold duration if not yet triggered
+            if !outer_state.triggered {
+                let elapsed = now - outer_state.start_time;
+
+                // Update visual feedback
+                let progress = (elapsed as f32 / HOLD_DURATION_MS as f32).min(1.0);
+                let brightness = (255.0 * progress) as u8;
+                [5, 6, 9, 10].iter().for_each(|li| {
+                    // Outer leds
+                    sio.fifo.write_blocking(
+                        LedCommand::SetColor(*li, brightness, 0, brightness).into_u32(),
+                    );
+                });
+
+                // Trigger after duration
+                if elapsed >= HOLD_DURATION_MS {
+                    outer_state.triggered = true;
+                    info!("Outer group held for 1s!");
+                    // Add your long-press action here
+                }
+            }
+        } else if outer_state.active {
+            // Released before completing hold
+            outer_state.active = false;
+            outer_state.triggered = false;
+            [5, 6, 9, 10].iter().for_each(|li| {
+                // Outer leds
+                sio.fifo
+                    .write_blocking(LedCommand::SetColor(*li, 0, 0, 0).into_u32());
+            });
+
+            info!("Outer group released early");
         }
     }
-
-    fn from_u32(value: u32) -> Self {
-        let idx = ((value >> 24) & 0xFF) as u8;
-        let r = ((value >> 16) & 0xFF) as u8;
-        let g = ((value >> 8) & 0xFF) as u8;
-        let b = (value & 0xFF) as u8;
-        LedCommand::SetColor(idx, r, g, b)
-    }
 }
 
+// Core 1: Process LED commands
 fn process_leds<I2C>(sys_freq: u32, mut led_driver: IS31FL3731<I2C>) -> !
 where
     I2C: _embedded_hal_blocking_i2c_Write,
@@ -266,8 +333,68 @@ where
     }
 }
 
-// Test LEDs sequentially
-fn test_leds<SDA, SCL>(led_driver: &mut IS31FL3731<hal::I2C<hal::pac::I2C0, (SDA, SCL)>>) {
+struct KeyState {
+    pressed: bool,
+    debounce_counter: u8,
+}
+struct GroupState {
+    active: bool,
+    triggered: bool,
+    start_time: u64,
+}
+enum LedCommand {
+    SetColor(u8, u8, u8, u8), // (led_index, r, g, b)
+}
+
+// Check if all keys in the group are pressed
+fn check_key_group(key_states: &[KeyState], keys: &[usize]) -> bool {
+    keys.iter().all(|&ki| key_states[ki].pressed)
+}
+
+// Get the led index for the given key index
+fn get_led_index(key_index: usize) -> u8 {
+    match key_index {
+        0 => 12,
+        1 => 8,
+        2 => 4,
+        3 => 0,
+        4 => 13,
+        5 => 9,
+        6 => 5,
+        7 => 1,
+        8 => 14,
+        9 => 10,
+        10 => 6,
+        11 => 2,
+        12 => 15,
+        13 => 11,
+        14 => 7,
+        15 => 3,
+        _ => key_index as u8, // This shouldn't happen with NUM_KEYS = 16
+    }
+}
+
+impl LedCommand {
+    fn into_u32(self) -> u32 {
+        match self {
+            LedCommand::SetColor(idx, r, g, b) => {
+                ((idx as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+            }
+        }
+    }
+
+    fn from_u32(value: u32) -> Self {
+        let idx = ((value >> 24) & 0xFF) as u8;
+        let r = ((value >> 16) & 0xFF) as u8;
+        let g = ((value >> 8) & 0xFF) as u8;
+        let b = (value & 0xFF) as u8;
+        LedCommand::SetColor(idx, r, g, b)
+    }
+}
+
+
+// Test LEDs sequentially, rgb individually
+fn _test_leds<SDA, SCL>(led_driver: &mut IS31FL3731<hal::I2C<hal::pac::I2C0, (SDA, SCL)>>) {
     for led_num in 0..16 {
         info!("Setting LED {}", led_num);
         led_driver.pixel(led_num, 0, 0xFF).unwrap(); // Red
@@ -290,10 +417,4 @@ fn test_leds<SDA, SCL>(led_driver: &mut IS31FL3731<hal::I2C<hal::pac::I2C0, (SDA
         led_driver.pixel(led_num, 1, 0x00).unwrap();
         led_driver.pixel(led_num, 2, 0x00).unwrap();
     }
-}
-
-// Add state tracking structure
-struct KeyState {
-    pressed: bool,
-    debounce_counter: u8,
 }
