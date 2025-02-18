@@ -16,6 +16,8 @@ embedded-hal = "1.0.0"
 fugit = "0.3.7"
 is31fl3731 = { version = "1.0.1", features = ["keybow_2040"] }
 panic-probe = { version = "0.3.2", features = ["print-defmt"] }
+#rand = { version = "0.9.0", features = ["alloc"], default-features = false }
+rand_core = "=0.6.4" # required for rp2040-hals's RingOscillator?
 rp2040-boot2 = "0.3.0"
 rp2040-hal = { version = "0.11.0", features = ["rt", "critical-section-impl", "defmt"] }
 

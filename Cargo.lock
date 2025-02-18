@@ -296,6 +296,7 @@ dependencies = [
  "fugit",
  "is31fl3731",
  "panic-probe",
+ "rand_core",
  "rp2040-boot2",
  "rp2040-hal",
 ]
