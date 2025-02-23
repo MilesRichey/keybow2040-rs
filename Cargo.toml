@@ -13,6 +13,7 @@ critical-section = "1.2.0"
 defmt = "0.3.10"
 defmt-rtt = "0.4.1"
 embedded-hal = "1.0.0"
+frunk_core = { version = "0.4.3", default-features = false }
 fugit = "0.3.7"
 is31fl3731 = { version = "1.0.1", features = ["keybow_2040"] }
 panic-probe = { version = "0.3.2", features = ["print-defmt"] }
@@ -20,6 +21,8 @@ panic-probe = { version = "0.3.2", features = ["print-defmt"] }
 rand_core = "=0.6.4" # required for rp2040-hals's RingOscillator?
 rp2040-boot2 = "0.3.0"
 rp2040-hal = { version = "0.11.0", features = ["rt", "critical-section-impl", "defmt"] }
+usb-device = "0.3.2"
+usbd-human-interface-device = { version = "0.5.1", features = ["defmt"] }
 
 
 [package.metadata.defmt]

@@ -1,34 +1,39 @@
 #![no_std]
 #![no_main]
 
+mod keyboard;
 mod wam; // Whack-a-mole
+
+use defmt_rtt as _;
+use keybow2040_rs::SystemMode;
+use panic_probe as _;
 
 use cortex_m::prelude::_embedded_hal_blocking_i2c_Write;
 use critical_section::CriticalSection;
-use panic_probe as _;
-use wam::{GameState, SystemMode};
-
-use core::convert::Infallible;
 use defmt::*;
-use defmt_rtt as _;
 use embedded_hal::digital::InputPin;
 use is31fl3731::IS31FL3731;
+use keyboard::KeyboardState;
 use rp2040_hal::{
     self as hal, Clock,
     fugit::RateExtU32,
+    gpio::{DynPinId, FunctionSioInput, Pin, PullUp},
     multicore::{Multicore, Stack},
     pac::{self},
     rosc::RingOscillator,
     uart::{DataBits, StopBits, UartConfig},
 };
+use usb_device::bus::UsbBusAllocator;
+use wam::GameState;
+
 // Constants
-const EXTERNAL_CRYSTAL_FREQ: u32 = 12_000_000_u32;
+const EXTERNAL_CRYASTAL_FREQ: u32 = 12_000_000_u32;
 const NUM_KEYS: usize = 16;
 static CORE1_STACK: Stack<4096> = Stack::new();
 const CORE1_TASK_COMPLETE: u32 = 0xEE;
 const DEBOUNCE_COUNT: u8 = 5;
-const CENTER_KEYS: [usize; 4] = [5, 6, 9, 10]; // SW5, SW6, SW9, SW10 (ki)
-const OUTER_KEYS: [usize; 4] = [0, 3, 12, 15]; // SW0, SW3, SW12, SW15 (ki)
+const CENTER_KEYS: [u8; 4] = [5, 6, 9, 10]; // SW5, SW6, SW9, SW10 (ki)
+const OUTER_KEYS: [u8; 4] = [0, 3, 12, 15]; // SW0, SW3, SW12, SW15 (ki)
 const HOLD_DURATION_MS: u64 = 1000;
 
 //
@@ -50,7 +55,7 @@ fn main() -> ! {
     let core = pac::CorePeripherals::take().unwrap();
     let mut watchdog = hal::Watchdog::new(pac.WATCHDOG);
     let clocks = hal::clocks::init_clocks_and_plls(
-        EXTERNAL_CRYSTAL_FREQ,
+        EXTERNAL_CRYASTAL_FREQ,
         pac.XOSC,
         pac.CLOCKS,
         pac.PLL_SYS,
@@ -141,23 +146,23 @@ fn main() -> ! {
 
     // Core 0: Scan
     // Set up keypad based on keybow2040.py from pmk-circuitpython
-    let mut switches: [&mut dyn InputPin<Error = Infallible>; NUM_KEYS] = [
-        &mut pins.gpio21.into_pull_up_input(), // SW0
-        &mut pins.gpio20.into_pull_up_input(), // SW1
-        &mut pins.gpio19.into_pull_up_input(), // SW2
-        &mut pins.gpio18.into_pull_up_input(), // SW3
-        &mut pins.gpio17.into_pull_up_input(), // SW4
-        &mut pins.gpio16.into_pull_up_input(), // SW5
-        &mut pins.gpio15.into_pull_up_input(), // SW6
-        &mut pins.gpio14.into_pull_up_input(), // SW7
-        &mut pins.gpio13.into_pull_up_input(), // SW8
-        &mut pins.gpio12.into_pull_up_input(), // SW9
-        &mut pins.gpio11.into_pull_up_input(), // SW10
-        &mut pins.gpio10.into_pull_up_input(), // SW11
-        &mut pins.gpio9.into_pull_up_input(),  // SW12
-        &mut pins.gpio8.into_pull_up_input(),  // SW13
-        &mut pins.gpio7.into_pull_up_input(),  // SW14
-        &mut pins.gpio6.into_pull_up_input(),  // SW15
+    let mut switches: [Pin<DynPinId, FunctionSioInput, PullUp>; NUM_KEYS] = [
+        pins.gpio21.into_pull_up_input().into_dyn_pin(), // SW0
+        pins.gpio20.into_pull_up_input().into_dyn_pin(), // SW1
+        pins.gpio19.into_pull_up_input().into_dyn_pin(), // SW2
+        pins.gpio18.into_pull_up_input().into_dyn_pin(), // SW3
+        pins.gpio17.into_pull_up_input().into_dyn_pin(), // SW4
+        pins.gpio16.into_pull_up_input().into_dyn_pin(), // SW5
+        pins.gpio15.into_pull_up_input().into_dyn_pin(), // SW6
+        pins.gpio14.into_pull_up_input().into_dyn_pin(), // SW7
+        pins.gpio13.into_pull_up_input().into_dyn_pin(), // SW8
+        pins.gpio12.into_pull_up_input().into_dyn_pin(), // SW9
+        pins.gpio11.into_pull_up_input().into_dyn_pin(), // SW10
+        pins.gpio10.into_pull_up_input().into_dyn_pin(), // SW11
+        pins.gpio9.into_pull_up_input().into_dyn_pin(),  // SW12
+        pins.gpio8.into_pull_up_input().into_dyn_pin(),  // SW13
+        pins.gpio7.into_pull_up_input().into_dyn_pin(),  // SW14
+        pins.gpio6.into_pull_up_input().into_dyn_pin(),  // SW15
     ];
 
     let mut key_states: [KeyState; NUM_KEYS] = core::array::from_fn(|_| KeyState {
@@ -186,7 +191,24 @@ fn main() -> ! {
     let mut system_mode = SystemMode::Normal;
     let mut game_state = GameState::new(rng);
 
+    // Setup USB
+    let usb_bus = UsbBusAllocator::new(hal::usb::UsbBus::new(
+        pac.USBCTRL_REGS,
+        pac.USBCTRL_DPRAM,
+        clocks.usb_clock,
+        true,
+        &mut pac.RESETS,
+    ));
+
+    let mut keyboard_state: KeyboardState<'_, rp2040_hal::usb::UsbBus> =
+        KeyboardState::new(&usb_bus, timer);
+
     loop {
+        let center_active = check_key_group(&key_states, &CENTER_KEYS);
+        let outer_active = check_key_group(&key_states, &OUTER_KEYS);
+
+        let now = timer.get_counter().duration_since_epoch().to_millis();
+
         // Scan switches
         for (i, switch) in switches.iter_mut().enumerate() {
             let current_state = switch.is_low().unwrap();
@@ -200,11 +222,11 @@ fn main() -> ! {
                     state.debounce_counter = 0;
                     let led_index = get_led_index(i);
                     if state.pressed {
-                        info!("Key pressed (ki:{}, li:{})", i, led_index);
+                        trace!("Key pressed (ki:{}, li:{})", i, led_index);
                         let led_cmd = LedCommand::SetColor(led_index, 0x00, 0xFF, 0xFF);
                         sio.fifo.write_blocking(led_cmd.into_u32());
                     } else {
-                        info!("Key released (ki:{}, li:{})", i, led_index);
+                        trace!("Key released (ki:{}, li:{})", i, led_index);
                         let led_cmd = LedCommand::SetColor(led_index, 0x00, 0x00, 0x00);
                         sio.fifo.write_blocking(led_cmd.into_u32());
                     }
@@ -217,18 +239,18 @@ fn main() -> ! {
             }
         }
 
-        let center_active = check_key_group(&key_states, &CENTER_KEYS);
-        let outer_active = check_key_group(&key_states, &OUTER_KEYS);
-
-        let now = timer.get_counter().duration_since_epoch().to_millis();
-
         // Modified outer group handling
         if outer_active {
             if !outer_state.active {
                 outer_state.active = true;
                 outer_state.triggered = false;
                 outer_state.start_time = now;
-                info!("All outer keys pressed");
+                trace!("Initial outer press");
+                if system_mode == SystemMode::Keyboard {
+                    info!("Exiting keyboard mode");
+                    keyboard_state.exit();
+                    system_mode = SystemMode::Normal;
+                }
             }
 
             if !outer_state.triggered {
@@ -248,16 +270,21 @@ fn main() -> ! {
                     // Toggle system mode
                     system_mode = match system_mode {
                         SystemMode::Normal => {
+                            info!("Entering keyboard mode!");
+                            SystemMode::Keyboard
+                        }
+                        SystemMode::Keyboard => {
                             info!("Entering game mode!");
                             SystemMode::Game
                         }
                         SystemMode::Game => {
-                            info!("Returning to normal mode!");
+                            info!("Normal");
                             SystemMode::Normal
                         }
                     };
                     // Clear feedback LEDs
-                    [5, 6, 9, 10].iter().for_each(|li| {
+
+                    CENTER_KEYS.iter().for_each(|li| {
                         sio.fifo
                             .write_blocking(LedCommand::SetColor(*li, 0, 0, 0).into_u32());
                     });
@@ -266,18 +293,17 @@ fn main() -> ! {
         } else if outer_state.active {
             outer_state.active = false;
             outer_state.triggered = false;
-            [5, 6, 9, 10].iter().for_each(|li| {
+            CENTER_KEYS.iter().for_each(|li| {
                 sio.fifo
                     .write_blocking(LedCommand::SetColor(*li, 0, 0, 0).into_u32());
             });
         }
-
+        delay.delay_ms(10);
         // Handle current mode
         match system_mode {
             SystemMode::Normal => {
                 if center_active {
                     if !center_state.active {
-                        // New activation - reset timer
                         center_state.active = true;
                         center_state.triggered = false;
                         center_state.start_time = now;
@@ -302,27 +328,39 @@ fn main() -> ! {
 
                         // Trigger after duration
                         if elapsed >= HOLD_DURATION_MS {
+                            // Clear LEDs
+                            [12, 8, 4, 0, 1, 2, 3, 7, 11, 15, 14, 13, 12]
+                                .iter()
+                                .for_each(|li| {
+                                    sio.fifo.write_blocking(
+                                        LedCommand::SetColor(*li, 0, 0, 0).into_u32(),
+                                    );
+                                });
                             center_state.triggered = true;
-                            info!("Center group held for 1s!");
+                            info!("Center held for 1s");
                         }
                     }
                 } else if center_state.active {
                     // Released before completing hold
                     center_state.active = false;
                     center_state.triggered = false;
-                    [12, 8, 4, 0, 1, 2, 3, 7, 11, 15, 14, 13, 12]
-                        .iter()
-                        .for_each(|li| {
-                            // Outer leds
-                            sio.fifo
-                                .write_blocking(LedCommand::SetColor(*li, 0, 0, 0).into_u32());
-                        });
+                    OUTER_KEYS.iter().for_each(|li| {
+                        // Outer leds
+                        sio.fifo
+                            .write_blocking(LedCommand::SetColor(*li, 0, 0, 0).into_u32());
+                    });
                     info!("Center group released early");
                 }
             }
+            // "Game" mode, whack a mole
             SystemMode::Game => {
                 let cs = unsafe { CriticalSection::new() };
                 game_state.update(&mut sio.fifo, now, &key_states, &cs);
+            }
+            // "Keyboard" mode, captures key presses into HID keyboard report
+            SystemMode::Keyboard => {
+                let cs = unsafe { CriticalSection::new() };
+                keyboard_state.update(&mut switches, &cs);
             }
         }
 
@@ -373,8 +411,8 @@ pub enum LedCommand {
 }
 
 // Check if all keys in the group are pressed
-fn check_key_group(key_states: &[KeyState], keys: &[usize]) -> bool {
-    keys.iter().all(|&ki| key_states[ki].pressed)
+fn check_key_group(key_states: &[KeyState], keys: &[u8]) -> bool {
+    keys.iter().all(|&ki| key_states[ki as usize].pressed)
 }
 
 impl LedCommand {

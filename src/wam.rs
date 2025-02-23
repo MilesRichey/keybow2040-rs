@@ -1,15 +1,9 @@
 use critical_section::CriticalSection;
 use defmt::*;
-use defmt_rtt as _;
 use rand_core::RngCore;
 use rp2040_hal::{self as hal};
 
 use crate::{KeyState, LedCommand, get_key_index};
-
-pub enum SystemMode {
-    Normal,
-    Game,
-}
 
 pub struct GameState {
     last_spawn: u64,
