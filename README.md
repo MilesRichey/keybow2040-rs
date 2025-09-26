@@ -47,8 +47,9 @@ We can use a Raspberry Pi Pico as a debugger, following the steps provided [here
 In order to do this, we'd need to utilize the pads given and solder on headers to the pads.
 1. Solder on the headers to the pads (I used a 2-pin header for TX/RX, and a 4-pin header for SWCLK/SWDIO/3+/GND)
 2. Connect the Pico to the Keybow2040 via the headers, using the following connections (in order from top to bottom relative to Keybow2040 with USB-C facing away)
+
 | Pico  | Keybow2040 |
-|-------|------------|
+| ----- | ---------- |
 | VSYS  | 3+         |
 | SWDIO | SWD        |
 | SWCLK | SWC        |
